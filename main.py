@@ -7,12 +7,113 @@ import wikipediaapi
 from plexapi.server import PlexServer
 from bs4 import BeautifulSoup
 
+# --- CONFIGURATION ---
+PLEX_URL = 'http://localhost:32400'  # Change to your Plex server URL
+PLEX_TOKEN = 'YOUR_PLEX_TOKEN'
+TRELLO_KEY = 'ce39e4f3700411fde949aac8516093e4'
+TRELLO_TOKEN = 'ATTAeaccedf67dd627a0906600d018b046917bf3b4f165933a953fe73b9a269bf339C68B359C'
+MOVIE_LIST_ID = '69e7adc5c4b6e6b3863cf383'
+YOUTUBE_API_KEY = 'AIzaSyCD8M_P9BxhUoZDjUiqo4JSQ3PA4YoyHVU'
+TV_LIST_ID = '6895379b6437c0e35b25375b'
+OMDB_API_KEY = 'd7a3c893'
+TMDB_API_KEY = '8d8c86607e72e3e99f9c0997523fcde7'
+SHOWS = ["688f9738315015fd2c58f589","688f973a300aa3496b3b3b8e","688f973dd36dd6585c3887f6","688f973f802ea2938a7668e1","688f974043a1ae04b5f1674b","688f974259ea60d2e066e898","688f9744dd0976156a2862a2","69a092b911a765776d1426e2"]
+WAITING_LIST_ID = '689546a22246861810df9cc9'
+ARCHIVE_LIST_ID = '68d354e5ee2b474b9856008a'
 
 # --- FUNCTIONS ---
+def update_rating_labels(card):
+    desc = card.get('desc', '') or ''
+    match = re.search(r"IMDb Rating:\s*([0-9]+(?:\.[0-9]+)?)", desc)
+    if not match:
+        return
+    rating = float(match.group(1))
+
+    board_id = card['idBoard']
+    url = f"https://api.trello.com/1/boards/{board_id}/labels"
+    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
+    response = requests.get(url, params=query)
+    labels = response.json()
+
+    card_label_ids = set(card.get('idLabels', []))
+
+    for label in labels:
+        label_name = label['name']
+        range_match = re.match(r".*\(([\d\.]+)-([\d\.]+)\)", label_name)
+        if range_match:
+            n1 = float(range_match.group(1))
+            n2 = float(range_match.group(2))
+            if n1 < rating < n2:
+                if label['id'] not in card_label_ids:
+                    add_label_to_card(card['id'], label['id'])
+                    print(f"Added label '{label_name}' to card '{card['name']}'")
+            elif label['id'] in card_label_ids:
+                remove_label_from_card(card['id'], label['id'])
+                print(f"Removed label '{label_name}' from card '{card['name']}'")
+
 def add_label_to_card(card_id, label_id):
     url = f"https://api.trello.com/1/cards/{card_id}/idLabels"
     query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN, 'value': label_id}
     requests.post(url, params=query)
+
+def add_rating_label_from_desc(card):
+    desc = card.get('desc', '') or ''
+    match = re.search(r"IMDb Rating:\s*([0-9]+(?:\.[0-9]+)?)", desc)
+    if not match:
+        return
+    rating = float(match.group(1))
+
+    board_id = card['idBoard']
+    url = f"https://api.trello.com/1/boards/{board_id}/labels"
+    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
+    response = requests.get(url, params=query)
+    labels = response.json()
+
+    card_label_ids = set(card.get('idLabels', []))
+
+    for label in labels:
+        label_name = label['name']
+        range_match = re.match(r".*\(([\d\.]+)-([\d\.]+)\)", label_name)
+        if range_match:
+            n1 = float(range_match.group(1))
+            n2 = float(range_match.group(2))
+            if n1 < rating < n2:
+                if label['id'] not in card_label_ids:
+                    add_label_to_card(card['id'], label['id'])
+                    print(f"Added label '{label_name}' to card '{card['name']}'")
+                break
+
+def add_episode_label_from_desc(card):
+    desc = card.get('desc', '') or ''
+    match = re.search(r"Episodes:\s*(\d+)", desc)
+    if not match:
+        return
+    episode_count = int(match.group(1))
+
+    board_id = card['idBoard']
+    url = f"https://api.trello.com/1/boards/{board_id}/labels"
+    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
+    response = requests.get(url, params=query)
+    labels = response.json()
+
+    card_label_ids = set(card.get('idLabels', []))
+
+    for label in labels:
+        label_name = label['name']
+        range_match = re.match(r"(\d+)-(\d+)", label_name)
+        if range_match:
+            n1 = int(range_match.group(1))
+            n2 = int(range_match.group(2))
+            if n1 <= episode_count <= n2:
+                if label['id'] not in card_label_ids:
+                    add_label_to_card(card['id'], label['id'])
+                    print(f"Added episode label '{label_name}' to card '{card['name']}'")
+                break
+
+def remove_label_from_card(card_id, label_id):
+    url = f"https://api.trello.com/1/cards/{card_id}/idLabels/{label_id}"
+    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
+    requests.delete(url, params=query)
 
 def add_comment_to_card(card_id, comment):
     url = f"https://api.trello.com/1/cards/{card_id}/actions/comments"
@@ -378,52 +479,118 @@ def card_has_trailer(card):
         if "youtube.com/watch" in text or "youtu.be/" in text:
             return True
     return False
+def remove_duplicate_cards():
+    # Fetch all cards on the board
+    board_id = "688f972f14cfd2c9c48aea9c"
+    url = f"https://api.trello.com/1/boards/{board_id}/cards"
+    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
+    response = requests.get(url, params=query)
+    cards = response.json()
 
+    # Map card names to their card objects (could be multiple per name)
+    name_to_cards = {}
+    for card in cards:
+        name = card['name'].strip().lower()
+        name_to_cards.setdefault(name, []).append(card)
+
+    for card_name, card_list in name_to_cards.items():
+        if len(card_list) > 1:
+            # Prefer to delete from TV_LIST_ID, then MOVIE_LIST_ID
+            to_delete = []
+            for card in card_list:
+                if card['idList'] == TV_LIST_ID:
+                    to_delete.append(card)
+                elif card['idList'] == MOVIE_LIST_ID:
+                    to_delete.append(card)
+            # If any to delete, remove all but one instance
+            if to_delete:
+                # Keep one (the last one in to_delete)
+                for card in to_delete[:-1]:
+                    delete_card(card['id'])
+                    print(f"Deleted duplicate card '{card['name']}' from list {card['idList']}")
+            # If still more than one left, delete from other lists
+            remaining = [c for c in card_list if c not in to_delete]
+            if len(remaining) > 1:
+                for card in remaining[:-1]:
+                    delete_card(card['id'])
+                    print(f"Deleted duplicate card '{card['name']}' from list {card['idList']}")
+
+def delete_card(card_id):
+    url = f"https://api.trello.com/1/cards/{card_id}"
+    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
+    requests.delete(url, params=query)
+
+def update_tags_from_descriptions():
+    lists = [TV_LIST_ID, MOVIE_LIST_ID, ARCHIVE_LIST_ID, WAITING_LIST_ID] + SHOWS
+    for list_id in lists:
+        cards = get_cards_in_list(list_id)
+        for card in cards:
+            update_rating_labels(card)
+            update_episode_labels(card)
+
+def update_episode_labels(card):
+    desc = card.get('desc', '') or ''
+    match = re.search(r"Episodes:\s*(\d+)", desc)
+    if not match:
+        return
+    episode_count = int(match.group(1))
+
+    board_id = card['idBoard']
+    url = f"https://api.trello.com/1/boards/{board_id}/labels"
+    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
+    response = requests.get(url, params=query)
+    labels = response.json()
+
+    card_label_ids = set(card.get('idLabels', []))
+
+    for label in labels:
+        label_name = label['name']
+        range_match = re.match(r"(\d+)-(\d+)", label_name)
+        if range_match:
+            n1 = int(range_match.group(1))
+            n2 = int(range_match.group(2))
+            if n1 <= episode_count <= n2:
+                if label['id'] not in card_label_ids:
+                    add_label_to_card(card['id'], label['id'])
+                    print(f"Added episode label '{label_name}' to card '{card['name']}'")
+            elif label['id'] in card_label_ids:
+                remove_label_from_card(card['id'], label['id'])
+                print(f"Removed episode label '{label_name}' from card '{card['name']}'")
+def sync_plex_to_trello():
+    for list_id in SHOWS:
+        cards = get_cards_in_list(list_id)
+        for card in cards:
+            percent = get_plex_completion_percentage(card)
+            board_id = card['idBoard']
+            progress_field_id = get_progress_field_id(board_id)
+            if progress_field_id and percent is not None:
+                set_card_progress(card['id'], progress_field_id, percent)
+            extract_reviews_and_update_plex(card)
+def update_missing_imdb_info():
+    lists = [TV_LIST_ID, MOVIE_LIST_ID, ARCHIVE_LIST_ID, WAITING_LIST_ID] + SHOWS
+    for list_id in lists:
+        cards = get_cards_in_list(list_id)
+        for card in cards:
+            desc = card.get('desc', '') or ''
+            if "IMDb Info:" not in desc:
+                imdb_info = get_imdb_info(card['name'])
+                desc = clean_description(desc)
+                details = "\n\nIMDb Info:\n"
+                if imdb_info['episodes']:
+                    correct_count = get_total_episodes(card['name'])
+                    if correct_count:
+                        details += f"Episodes: {correct_count}\n"
+                if imdb_info['imdb_rating']:
+                    details += f"IMDb Rating: {imdb_info['imdb_rating']}\n"
+                if imdb_info['genre']:
+                    details += f"Genre: {imdb_info['genre']}\n"
+                new_desc = desc + details
+                update_card_description(card['id'], new_desc)
 # --- MAIN EXECUTION ---
 if __name__ == "__main__":
-    LISTS_TRELLO = [TV_LIST_ID, MOVIE_LIST_ID]  # You can add more list IDs here if needed
-    limit = 100
-    #process_imdb_top_100()
-    #add_unwatched_to_trello()
-    for backlog in LISTS_TRELLO:
-        cards = get_cards_in_list(backlog)
-        for card in cards:
-            if limit <= 0:
-                print("Reached processing limit. Stopping.")
-                break
-            desc = card.get('desc', '') or ''
-            if "IMDb Rating" in desc:
-                continue
-            movie_name = card['name']
-            #print(f"Processing: {movie_name}")
-
-                # Get IMDb info and append to description
-            imdb_info = get_imdb_info(movie_name)
-            desc = clean_description(desc)
-            #print(imdb_info)
-            details = f"\n\nIMDb Info:\n"
-            if imdb_info['episodes']:
-                correct_count = get_total_episodes(movie_name)
-                #print(correct_count)
-                if correct_count:
-                    details += f"Episodes: {correct_count}\n"
-            if imdb_info['imdb_rating']:
-                details += f"IMDb Rating: {imdb_info['imdb_rating']}\n"
-            if imdb_info['genre']:
-                details += f"Genre: {imdb_info['genre']}\n"
-            new_desc = desc + details
-            update_card_description(card['id'], new_desc)
-            time.sleep(0.5)
-            if card_has_trailer(card):
-                continue
-            if backlog == TV_LIST_ID:
-                movie_name = movie_name + " season 1"
-            trailer_url, yt_status = search_trailer(movie_name)
-            if yt_status == 403:
-                break
-            limit -= 1
-            if trailer_url:
-                add_comment_to_card(card['id'], f"Trailer: {trailer_url}")
-                #print(f"Added trailer for {movie_name}")
-            else:
-                print(f"Trailer not found for {movie_name}")
+    # Uncomment the flow you want to run:
+    update_tags_from_descriptions()
+    # sync_plex_to_trello()
+    # update_missing_imdb_info()
+    remove_duplicate_cards()
+    pass
