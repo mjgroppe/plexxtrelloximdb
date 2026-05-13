@@ -6,6 +6,8 @@ import re
 import wikipediaapi
 from plexapi.server import PlexServer
 from bs4 import BeautifulSoup
+import csv
+from datetime import datetime
 
 # --- CONFIGURATION ---
 PLEX_URL = 'http://localhost:32400'  # Change to your Plex server URL
@@ -22,35 +24,6 @@ WAITING_LIST_ID = '689546a22246861810df9cc9'
 ARCHIVE_LIST_ID = '68d354e5ee2b474b9856008a'
 
 # --- FUNCTIONS ---
-def update_rating_labels(card):
-    desc = card.get('desc', '') or ''
-    match = re.search(r"IMDb Rating:\s*([0-9]+(?:\.[0-9]+)?)", desc)
-    if not match:
-        return
-    rating = float(match.group(1))
-
-    board_id = card['idBoard']
-    url = f"https://api.trello.com/1/boards/{board_id}/labels"
-    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
-    response = requests.get(url, params=query)
-    labels = response.json()
-
-    card_label_ids = set(card.get('idLabels', []))
-
-    for label in labels:
-        label_name = label['name']
-        range_match = re.match(r".*\(([\d\.]+)-([\d\.]+)\)", label_name)
-        if range_match:
-            n1 = float(range_match.group(1))
-            n2 = float(range_match.group(2))
-            if n1 < rating < n2:
-                if label['id'] not in card_label_ids:
-                    add_label_to_card(card['id'], label['id'])
-                    print(f"Added label '{label_name}' to card '{card['name']}'")
-            elif label['id'] in card_label_ids:
-                remove_label_from_card(card['id'], label['id'])
-                print(f"Removed label '{label_name}' from card '{card['name']}'")
-
 def add_label_to_card(card_id, label_id):
     url = f"https://api.trello.com/1/cards/{card_id}/idLabels"
     query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN, 'value': label_id}
@@ -77,11 +50,124 @@ def add_rating_label_from_desc(card):
         if range_match:
             n1 = float(range_match.group(1))
             n2 = float(range_match.group(2))
-            if n1 < rating < n2:
+            if n1 <= rating < n2:
                 if label['id'] not in card_label_ids:
                     add_label_to_card(card['id'], label['id'])
                     print(f"Added label '{label_name}' to card '{card['name']}'")
                 break
+
+def update_genre_label(card):
+    desc = card.get('desc', '') or ''
+    genre_match = re.search(r"Genre:\s*([^\n]+)", desc)
+    if not genre_match:
+        return
+    genres = [g.strip() for g in genre_match.group(1).split(',')]
+    genres_lower = [g.lower() for g in genres]
+
+    board_id = card['idBoard']
+    url = f"https://api.trello.com/1/boards/{board_id}/labels"
+    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
+    response = requests.get(url, params=query)
+    labels = response.json()
+    card_label_ids = set(card.get('idLabels', []))
+
+    genre_label_names = {label['name']: label['id'] for label in labels}
+    genre_labels = [
+        "Anime", "Comedy", "Docuseries", "Competition", "Romcom", "Sci Fi", "Action", "Serious", "Spooky", "Musical"
+    ]
+
+    # Remove all genre labels from the card
+    for label in labels:
+        if label['id'] in card_label_ids and label['name'] in genre_labels:
+            remove_label_from_card(card['id'], label['id'])
+
+    # Rule logic
+    label_to_add = None
+    if "animation" in genres_lower or "anime" in genres_lower:
+        label_to_add = "Anime"
+    elif "comedy" in genres_lower and "romance" in genres_lower:
+        label_to_add = "Romcom"
+    elif "horror" in genres_lower or "thriller" in genres_lower:
+        label_to_add = "Spooky"
+    elif "comedy" in genres_lower:
+        label_to_add = "Comedy"
+    elif "documentary" in genres_lower:
+        label_to_add = "Docuseries"
+    elif "game-show" in genres_lower or "reality-tv" in genres_lower:
+        label_to_add = "Competition"
+    elif "action" in genres_lower:
+        label_to_add = "Action"
+    elif "musical" in genres_lower:
+        label_to_add = "Musical"
+    elif "fantasy" in genres_lower or "sci-fi" in genres_lower or "science fiction" in genres_lower:
+        label_to_add = "Sci Fi"
+    else:
+        label_to_add = "Serious"
+
+
+    if label_to_add and label_to_add in genre_label_names:
+        add_label_to_card(card['id'], genre_label_names[label_to_add])
+        #print(f"Added genre label '{label_to_add}' to card '{card['name']}'")
+
+
+
+def report_missing_status_tags():
+    status_labels = [
+        "waiting on new season",
+        "show not airing",
+        "season still airing"
+    ]
+    lists = [TV_LIST_ID, ARCHIVE_LIST_ID, WAITING_LIST_ID] + SHOWS  # Exclude MOVIE_LIST_ID
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"missing_status_{timestamp}.csv"
+    rows = []
+    for list_id in lists:
+        cards = get_cards_in_list(list_id)
+        for card in cards:
+            board_id = card['idBoard']
+            url = f"https://api.trello.com/1/boards/{board_id}/labels"
+            query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
+            response = requests.get(url, params=query)
+            labels = response.json()
+            label_id_to_name = {label['id']: label['name'].lower() for label in labels}
+            card_label_names = [label_id_to_name.get(lid, "") for lid in card.get('idLabels', [])]
+            if not any(status in card_label_names for status in status_labels):
+                rows.append({
+                    "Card Name": card['name'],
+                    "List ID": list_id,
+                    "Card ID": card['id'],
+                    "Labels": ", ".join(card_label_names)
+                })
+    with open(filename, "w", newline='', encoding="utf-8") as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames=["Card Name", "List ID", "Card ID", "Labels"])
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Missing status report written to {filename}")
+
+def report_missing_imdb_info():
+    lists = [TV_LIST_ID, MOVIE_LIST_ID, ARCHIVE_LIST_ID, WAITING_LIST_ID] + SHOWS
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"missing_intel_{timestamp}.csv"
+    rows = []
+    for list_id in lists:
+        cards = get_cards_in_list(list_id)
+        for card in cards:
+            desc = card.get('desc', '') or ''
+            if "IMDb Info:" not in desc:
+                rows.append({
+                    "Card Name": card['name'],
+                    "List ID": list_id,
+                    "Card ID": card['id']
+                })
+    with open(filename, "w", newline='', encoding="utf-8") as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames=["Card Name", "List ID", "Card ID"])
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Missing IMDb info report written to {filename}")
+
+def run_reports():
+    report_missing_status_tags()
+    report_missing_imdb_info()
 
 def add_episode_label_from_desc(card):
     desc = card.get('desc', '') or ''
@@ -346,6 +432,93 @@ def set_card_progress(card_id, field_id, percent):
     }
     requests.put(url, params=query, json=data)
 
+def update_rating_labels(card):
+    desc = card.get('desc', '') or ''
+    match = re.search(r"IMDb Rating:\s*([0-9]+(?:\.[0-9]+)?)", desc)
+    if not match:
+        return
+    rating = float(match.group(1))
+
+    board_id = card['idBoard']
+    url = f"https://api.trello.com/1/boards/{board_id}/labels"
+    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
+    response = requests.get(url, params=query)
+    labels = response.json()
+    card_label_ids = set(card.get('idLabels', []))
+
+    # Special case: rating >= 9
+    special_label = next((l for l in labels if l['name'] == "A (9+)"), None)
+    if rating >= 9 and special_label:
+        if special_label['id'] not in card_label_ids:
+            add_label_to_card(card['id'], special_label['id'])
+            print(f"Added label 'A (9+)' to card '{card['name']}'")
+    elif special_label and special_label['id'] in card_label_ids and rating < 9:
+        remove_label_from_card(card['id'], special_label['id'])
+        print(f"Removed label 'A (9+)' from card '{card['name']}'")
+
+    # Normal range labels
+    for label in labels:
+        label_name = label['name']
+        range_match = re.match(r".*\(([\d\.]+)-([\d\.]+)\)", label_name)
+        if range_match:
+            n1 = float(range_match.group(1))
+            n2 = float(range_match.group(2))
+            if n1 < rating < n2:
+                if label['id'] not in card_label_ids:
+                    add_label_to_card(card['id'], label['id'])
+                    print(f"Added label '{label_name}' to card '{card['name']}'")
+            elif label['id'] in card_label_ids:
+                remove_label_from_card(card['id'], label['id'])
+                print(f"Removed label '{label_name}' from card '{card['name']}'")
+
+def update_episode_labels(card):
+    desc = card.get('desc', '') or ''
+    match = re.search(r"Episodes:\s*(\d+)", desc)
+    if not match:
+        return
+    episode_count = int(match.group(1))
+
+    board_id = card['idBoard']
+    url = f"https://api.trello.com/1/boards/{board_id}/labels"
+    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
+    response = requests.get(url, params=query)
+    labels = response.json()
+    card_label_ids = set(card.get('idLabels', []))
+
+    # Special case: <10 episodes
+    label_lt10 = next((l for l in labels if l['name'] == "<10"), None)
+    if episode_count < 10 and label_lt10:
+        if label_lt10['id'] not in card_label_ids:
+            add_label_to_card(card['id'], label_lt10['id'])
+            print(f"Added label '<10' to card '{card['name']}'")
+    elif label_lt10 and label_lt10['id'] in card_label_ids and episode_count >= 10:
+        remove_label_from_card(card['id'], label_lt10['id'])
+        print(f"Removed label '<10' from card '{card['name']}'")
+
+    # Special case: >250 episodes
+    label_gt250 = next((l for l in labels if l['name'] == ">250"), None)
+    if episode_count > 250 and label_gt250:
+        if label_gt250['id'] not in card_label_ids:
+            add_label_to_card(card['id'], label_gt250['id'])
+            print(f"Added label '>250' to card '{card['name']}'")
+    elif label_gt250 and label_gt250['id'] in card_label_ids and episode_count <= 250:
+        remove_label_from_card(card['id'], label_gt250['id'])
+        print(f"Removed label '>250' from card '{card['name']}'")
+
+    # Normal range labels
+    for label in labels:
+        label_name = label['name']
+        range_match = re.match(r"(\d+)-(\d+)", label_name)
+        if range_match:
+            n1 = int(range_match.group(1))
+            n2 = int(range_match.group(2))
+            if n1 <= episode_count <= n2:
+                if label['id'] not in card_label_ids:
+                    add_label_to_card(card['id'], label['id'])
+                    print(f"Added episode label '{label_name}' to card '{card['name']}'")
+            elif label['id'] in card_label_ids:
+                remove_label_from_card(card['id'], label['id'])
+                print(f"Removed episode label '{label_name}' from card '{card['name']}'")
 
 def add_card_to_list(list_id, title, desc=''):
     existing_cards = get_cards_in_list(list_id)
@@ -479,6 +652,7 @@ def card_has_trailer(card):
         if "youtube.com/watch" in text or "youtu.be/" in text:
             return True
     return False
+
 def remove_duplicate_cards():
     # Fetch all cards on the board
     board_id = "688f972f14cfd2c9c48aea9c"
@@ -527,35 +701,8 @@ def update_tags_from_descriptions():
         for card in cards:
             update_rating_labels(card)
             update_episode_labels(card)
+            update_genre_label(card)
 
-def update_episode_labels(card):
-    desc = card.get('desc', '') or ''
-    match = re.search(r"Episodes:\s*(\d+)", desc)
-    if not match:
-        return
-    episode_count = int(match.group(1))
-
-    board_id = card['idBoard']
-    url = f"https://api.trello.com/1/boards/{board_id}/labels"
-    query = {'key': TRELLO_KEY, 'token': TRELLO_TOKEN}
-    response = requests.get(url, params=query)
-    labels = response.json()
-
-    card_label_ids = set(card.get('idLabels', []))
-
-    for label in labels:
-        label_name = label['name']
-        range_match = re.match(r"(\d+)-(\d+)", label_name)
-        if range_match:
-            n1 = int(range_match.group(1))
-            n2 = int(range_match.group(2))
-            if n1 <= episode_count <= n2:
-                if label['id'] not in card_label_ids:
-                    add_label_to_card(card['id'], label['id'])
-                    print(f"Added episode label '{label_name}' to card '{card['name']}'")
-            elif label['id'] in card_label_ids:
-                remove_label_from_card(card['id'], label['id'])
-                print(f"Removed episode label '{label_name}' from card '{card['name']}'")
 def sync_plex_to_trello():
     for list_id in SHOWS:
         cards = get_cards_in_list(list_id)
@@ -566,6 +713,7 @@ def sync_plex_to_trello():
             if progress_field_id and percent is not None:
                 set_card_progress(card['id'], progress_field_id, percent)
             extract_reviews_and_update_plex(card)
+
 def update_missing_imdb_info():
     lists = [TV_LIST_ID, MOVIE_LIST_ID, ARCHIVE_LIST_ID, WAITING_LIST_ID] + SHOWS
     for list_id in lists:
@@ -589,8 +737,9 @@ def update_missing_imdb_info():
 # --- MAIN EXECUTION ---
 if __name__ == "__main__":
     # Uncomment the flow you want to run:
+    update_missing_imdb_info()
     update_tags_from_descriptions()
     # sync_plex_to_trello()
-    # update_missing_imdb_info()
     remove_duplicate_cards()
+    run_reports()
     pass
