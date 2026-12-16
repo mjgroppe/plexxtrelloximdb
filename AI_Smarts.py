@@ -288,6 +288,7 @@ class AI_SmartsUI:
         self.final_entries: list[dict] = []
         self.initial_titles: list[str] = []
         self.description = ""
+        self.destination_path = ""
         self.plex = get_plex_server()
         self._build_first_screen()
 
@@ -347,6 +348,7 @@ class AI_SmartsUI:
         if not destination:
             messagebox.showerror("Missing destination", "Select a destination drive.")
             return
+        self.destination_path = destination
 
         try:
             drive_gb = float(self.drive_size_entry.get())
@@ -417,9 +419,8 @@ class AI_SmartsUI:
             entry for entry in self.final_entries
             if self.selected_checkboxes.get(entry["title"], tk.BooleanVar(value=False)).get()
         ]
-        destination = self.destination_entry.get().strip()
         try:
-            copied = copy_selected(approved, destination)
+            copied = copy_selected(approved, self.destination_path)
         except Exception as exc:
             messagebox.showerror("Copy failed", str(exc))
             return
