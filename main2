@@ -1,0 +1,112 @@
+# Save this file as `adhoc_project.py` and run it using `python adhoc_project.py`.
+
+import requests
+import time
+import re
+from plexapi.myplex import MyPlexAccount
+from difflib import SequenceMatcher
+from datetime import datetime
+import csv
+from tqdm import tqdm
+
+# --- CONFIGURATION ---
+PLEX_URL = 'http://localhost:32400'
+PLEX_TOKEN = 'YOUR_PLEX_TOKEN'
+TRELLO_KEY = 'ce39e4f3700411fde949aac8516093e4'
+TRELLO_TOKEN = 'ATTAeaccedf67dd627a0906600d018b046917bf3b4f165933a953fe73b9a269bf339C68B359C'
+MOVIE_LIST_ID = '69e7adc5c4b6e6b3863cf383'
+TV_LIST_ID = '6895379b6437c0e35b25375b'
+OMDB_API_KEY = 'd7a3c893'
+TMDB_API_KEY = '8d8c86607e72e3e99f9c0997523fcde7'
+SHOWS = ["688f9738315015fd2c58f589", "688f973a300aa3496b3b3b8e", "688f973dd36dd6585c3887f6", "688f973f802ea2938a7668e1", "688f974043a1ae04b5f1674b", "688f974259ea60d2e066e898", "688f9744dd0976156a2862a", "69a092b911a765776d1426e2"]
+WAITING_LIST_ID = '689546a22246861810df9cc9'
+ARCHIVE_LIST_ID = '68d354e5ee2b474b9856008a'
+DOWNLOAD_LIST_ID = "68c1d83dd2b3e3a31316fbfa"
+
+# --- Add persistent Trello session ---
+TRELLO_SESSION = requests.Session()
+TRELLO_SESSION.params.update({'key': TRELLO_KEY, 'token': TRELLO_TOKEN})
+TRELLO_DEFAULT_TIMEOUT = 10
+
+# --- HELPER FUNCTIONS ---
+def trello_request(method, url, params=None, json=None, headers=None, max_retries=3, backoff_factor=1.5, timeout=TRELLO_DEFAULT_TIMEOUT):
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            resp = TRELLO_SESSION.request(method, url, params=params, json=json, headers=headers, timeout=timeout)
+        except requests.RequestException as exc:
+            if attempt >= max_retries:
+                raise
+            sleep = backoff_factor ** attempt
+            time.sleep(sleep)
+            continue
+
+        if resp.status_code == 429:
+            retry_after = resp.headers.get('Retry-After')
+            wait = int(retry_after) if retry_after else int(backoff_factor ** attempt)
+            if attempt >= max_retries:
+                raise RuntimeError(f"Trello rate limited (429). Last response headers: {resp.headers}")
+            time.sleep(wait)
+            continue
+
+        if 500 <= resp.status_code < 600:
+            if attempt >= max_retries:
+                resp.raise_for_status()
+            time.sleep(int(backoff_factor ** attempt))
+            continue
+
+        if 400 <= resp.status_code < 500:
+            print(f"Trello API error {resp.status_code}: {resp.text[:200]}")
+            resp.raise_for_status()
+
+        return resp
+
+def get_cached_plex_connector():
+    global _plex_cache, _plex_cache_time
+    now = time.time()
+    if _plex_cache is not None and _plex_cache_time is not None and (now - _plex_cache_time) < PLEX_CACHE_TTL:
+        return _plex_cache
+    try:
+        _plex_cache = build_plex_connector()
+        _plex_cache_time = now
+        return _plex_cache
+    except Exception:
+        _plex_cache = None
+        _plex_cache_time = None
+        return None
+
+def build_plex_connector(max_retries=3, backoff_factor=1.5, timeout=10):
+    attempt = 0
+    while attempt < max_retries:
+        attempt += 1
+        try:
+            account = MyPlexAccount("builderofthefuture@gmail.com", "2022Rareear97!")
+            plex = account.resource("Voyager").connect(timeout=timeout)
+            _ = plex.library.sections()
+            return plex
+        except requests.exceptions.ConnectionError as e:
+            if attempt >= max_retries:
+                raise
+            wait = int(backoff_factor ** attempt)
+            time.sleep(wait)
+        except requests.exceptions.Timeout as e:
+            if attempt >= max_retries:
+                raise
+            wait = int(backoff_factor ** attempt)
+            time.sleep(wait)
+        except Exception as e:
+            if attempt >= max_retries:
+                raise
+            wait = int(backoff_factor ** attempt)
+            time.sleep(wait)
+    raise RuntimeError("Failed to connect to Plex after all retries")
+
+# --- MAIN EXECUTION ---
+if __name__ == "__main__":
+    # Example usage of the project
+    plex = get_cached_plex_connector()
+    if plex:
+        print("Connected to Plex successfully.")
+    else:
+        print("Failed to connect to Plex.")
