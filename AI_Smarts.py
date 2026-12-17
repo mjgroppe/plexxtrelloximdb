@@ -13,11 +13,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Sequence
 
-import requests
+import ollama
 
 
-OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.5:4b")
 CHUNK_SIZE = int(os.environ.get("AI_SMARTS_CHUNK_SIZE", "20"))
 REFINE_SIZE = int(os.environ.get("AI_SMARTS_REFINE_SIZE", "30"))
 
@@ -72,21 +71,24 @@ def ollama_rank(
     )
 
     try:
-        response = requests.post(
-            f"{OLLAMA_URL.rstrip('/')}/api/generate",
-            json={
-                "model": OLLAMA_MODEL,
-                "prompt": prompt,
-                "stream": False,
-                "format": "json",
-                "options": {"temperature": 0.2},
-            },
-            timeout=180,
+        response = ollama.chat(
+            model=OLLAMA_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a concise assistant. Return only valid JSON with a "
+                        '"titles" array.'
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ],
+            format="json",
+            options={"temperature": 0.2},
         )
-        response.raise_for_status()
-        payload = json.loads(response.json().get("response", "{}"))
+        payload = json.loads(response.message.content)
         ranked_names = payload.get("titles", []) if isinstance(payload, dict) else []
-    except (requests.RequestException, json.JSONDecodeError, ValueError):
+    except json.JSONDecodeError:
         ranked_names = []
 
     if not ranked_names:
