@@ -7,7 +7,7 @@ from datetime import datetime
 import csv
 # --- CONFIGURATION ---
 PLEX_URL = 'http://localhost:32400'
-PLEX_TOKEN = 'YOUR_PLEX_TOKEN'
+PLEX_TOKEN = 'uqfRgKcufVpKBFn-i4Ru'
 TRELLO_KEY = 'ce39e4f3700411fde949aac8516093e4'
 TRELLO_TOKEN = 'ATTAeaccedf67dd627a0906600d018b046917bf3b4f165933a953fe73b9a269bf339C68B359C'
 MOVIE_LIST_ID = '69e7adc5c4b6e6b3863cf383'
